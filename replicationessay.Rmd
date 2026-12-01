@@ -1,0 +1,723 @@
+---
+title: "replicationessay"
+author: "felix feng"
+date: "2026-12-01"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Figure 1
+```{r Figure 1}
+data_dir <- "dataverse_files"
+
+search <- read.csv(file.path(data_dir, "CNsearch.csv"))
+
+year <- as.integer(substr(search$Date, 1, 4))
+month <- as.integer(substr(search$Date, 6, 7))
+search_month <- year + (month - 1) / 12
+
+disruption_month <- c(
+  2009 + c(2, 5, 6, 9) / 12,
+  2010 + 2 / 12,
+  2012 + c(3, 10) / 12,
+  2014 + c(0, 5, 11) / 12
+)
+disruption_width <- c(2, 0.65, 2, 2, 0.65, 0.65, 0.65, 0.65, 2, 2)
+
+old_par <- par(mar = c(2.5, 4.45, 0.6, 0.5), family = "serif")
+
+plot(
+  search_month, search$Google,
+  type = "n", ylim = c(0, 100), xaxt = "n",
+  xlab = "", ylab = "Relative share (%)"
+)
+axis(1, at = search_month, labels = FALSE, tcl = -0.22)
+axis(1, at = 2009:2018, tcl = -0.48, lwd.ticks = 1.5)
+abline(v = disruption_month, lty = 2, lwd = disruption_width)
+lines(search_month, search$Google, col = "blue", lwd = 1.6)
+lines(search_month, search$Baidu, col = "red", lwd = 1.6)
+text(2013.5, 15, "Google")
+text(2013.5, 82, "Baidu")
+
+```
+
+Proving Google service disruption is accompanied by an increase in Baidu's search share
+
+
+
+## Figure 3
+```{r Figure 3}
+
+gfw <- read.csv(file.path(data_dir, "gfwfinal.csv"), check.names = FALSE)
+date <- as.Date(gfw$date, format = "%m/%d/%y")
+date_order <- order(date)
+
+day <- as.numeric(date[date_order])
+domains <- gfw[date_order, names(gfw) != "date", drop = FALSE]
+
+# Handle the vacant data
+accessibility <- sapply(domains, function(values) {
+  observed <- !is.na(values)
+  approx(day[observed], values[observed], xout = day, rule = 2)$y
+})
+
+website_by_day <- t(accessibility)
+color_at <- colorRamp(c("red", "green"), space = "Lab")
+cell_colors <- rgb(color_at(as.vector(website_by_day) / 100),
+                   maxColorValue = 255)
+heatmap <- as.raster(matrix(cell_colors, nrow = nrow(website_by_day)))
+
+par(mar = c(2.55, 1.1, 0.3, 0.5))
+plot.new()
+day_edges <- range(day) + c(-0.5, 0.5)
+plot.window(
+  xlim = day_edges, ylim = c(0, nrow(website_by_day)),
+  xaxs = "i", yaxs = "i"
+)
+rasterImage(
+  heatmap, day_edges[1], 0, day_edges[2], nrow(website_by_day),
+  interpolate = FALSE
+)
+
+years <- 2011:2020
+year_start <- as.numeric(as.Date(paste0(years, "-01-01")))
+axis(1, at = pmax(year_start, min(day)), labels = years,
+     tick = FALSE, line = -0.7, font = 2)
+
+
+period <- as.numeric(as.Date(c("2014-06-01", "2016-07-01")))
+lines(rep(period, each = 2), c(0, -8, -8, 0), xpd = NA)
+
+par(old_par)
+```
+
+Shwo the accessibility of 100 websites from within China on different dates.
+
+
+## Table 1A
+
+```{r Table1A}
+library(data.table)
+
+data_dir <- "dataverse_files"
+
+
+data_classes <- c(
+  702, 703, 700, 706, 715, 707, 710,
+  717, 709, 704, 341, 705, 701
+)
+
+patents <- fread(
+  file.path(data_dir, "patents_xi.csv"),
+  select = c("permno", "class")
+)
+setnames(patents, "permno", "PERMNO")
+
+
+fields <- c("PERMNO", "date", "NAICS")
+stock <- rbind(
+  fread(file.path(data_dir, "NASDAQ.csv"), select = fields)[date == 20090930],
+  fread(file.path(data_dir, "NYSE.csv"), select = fields)[date == 20090930]
+)
+
+merged <- merge(patents, stock, by = "PERMNO", all = TRUE)
+
+
+table_a1 <- merged[!is.na(NAICS), .(
+  data_records = sum(class %in% data_classes),
+  total_records = .N
+), by = NAICS]
+
+
+table_a1 <- table_a1[data_records > 0][order(NAICS)]
+table_a1[, share := data_records / total_records]
+
+a1_all  <- table_a1$NAICS                       
+a1_high <- table_a1[share > median(share), NAICS] 
+
+print(table_a1)
+
+```
+
+
+## Table A2
+```{r Table A2}
+a2 <- c(
+  454111, 454112, 511110, 511120, 511130,
+  511140, 511191, 511199, 515112, 517110,
+  517210, 517919, 519130, 541511, 561422
+)
+print(a2)
+```
+
+List the data-intensive sectors identified by these two measurements(patent class list and NAICS definition).
+
+
+
+## Figure 4
+```{r handle data}
+library(data.table)
+library(PanelMatch)
+
+fx <- read.csv(file.path(data_dir, "exchange_rates.csv"))[6:12073, ]
+rates <- data.frame(
+  date = fx[[1]],
+  CNY = as.numeric(fx$CHINA....SPOT.EXCHANGE.RATE..YUAN.US..P.R..),
+  HKD = as.numeric(fx$HONG.KONG....SPOT.EXCHANGE.RATE..HK..US..),
+  SGD = as.numeric(fx$SINGAPORE....SPOT.EXCHANGE.RATE..SINGAPORE...US..),
+  CAD = as.numeric(fx$CANADA....SPOT.EXCHANGE.RATE..CANADIAN...US..)
+)
+
+read_firms <- function(file, market) {
+  cols <- c("datadate", "curcdq", "revtq", "atq", "ltq", "naics", "gvkey", "loc")
+  x <- as.data.frame(fread(file.path(data_dir, file), select = cols))
+  x$date <- as.character(as.Date(as.character(x$datadate), "%Y%m%d"))
+  x <- merge(x, rates, by = "date")
+
+  rate <- switch(
+    market,
+    Shanghai = x$CNY,
+    NorthAmerica = x$CAD,
+    HongKong = ifelse(x$curcdq == "CNY", x$CNY,
+                      ifelse(x$curcdq == "HKD", x$HKD, x$SGD))
+  )
+  rate <- ifelse(x$curcdq == "USD", 1, rate)
+
+  data.frame(
+    date = as.Date(x$date),
+    rev = x$revtq / rate,
+    at = x$atq / rate,
+    lt = x$ltq / rate,
+    naics = x$naics,
+    gvkey = x$gvkey,
+    loc = x$loc
+  )
+}
+
+panel <- rbind(
+  read_firms("ss.csv", "Shanghai"),
+  read_firms("hk8719.csv", "HongKong"),
+  read_firms("na.csv", "NorthAmerica")
+)
+
+quarter_ends <- c("03-31", "06-30", "09-30", "12-31")
+panel <- subset(
+  panel,
+  loc == "CHN" &
+    date > as.Date("1999-12-31") &
+    format(date, "%m-%d") %in% quarter_ends &
+    date != as.Date("2010-12-31")
+)
+
+panel <- panel[!duplicated(panel[c("date", "gvkey")]), ]
+panel$rev[which(panel$rev < 0)] <- NA_real_
+panel$lt[which(panel$lt < 0)] <- NA_real_
+panel[c("rev", "at", "lt")] <- lapply(
+  panel[c("rev", "at", "lt")],
+  function(x) log(x + 0.001)
+)
+
+periods <- data.frame(date = unique(panel$date))
+periods$Date <- seq_len(nrow(periods))
+panel <- merge(panel, periods, by = "date")
+
+post <- panel$date > as.Date("2014-05-31")
+a1_industry <- panel$naics %in% a1_all
+
+panel$t1  <- as.integer(a1_industry & post)
+panel$t2  <- as.integer(panel$naics %in% a1_high & post)
+panel$t5  <- as.integer(panel$naics %in% a2 & post)
+panel$p1  <- as.integer(a1_industry & panel$date >= as.Date("2008-06-30"))
+panel$t1p <- as.integer(a1_industry & panel$date >  as.Date("2012-02-28"))
+```
+
+
+```{r Figure 4} 
+fit_pm <- function(treatment, method = "mahalanobis",
+                   max_matches = 4003L, data = panel) {
+  matched <- PanelMatch(
+    lag = 10,
+    time.id = "Date",
+    unit.id = "gvkey",
+    treatment = treatment,
+    refinement.method = method,
+    data = data,
+    match.missing = TRUE,
+    covs.formula = ~ I(lag(at, 1:10)) +
+      I(lag(rev, 1:10) + I(lag(lt, 1:10))),
+    size.match = max_matches,
+    qoi = "att",
+    outcome.var = "rev",
+    lead = 0:10,
+    forbid.treatment.reversal = FALSE
+  )
+
+  PanelEstimate(sets = matched, data = data)
+}
+
+plot_effect <- function(fit, title) {
+  plot(
+    fit,
+    main = title,
+    xlab = "Periods since assigned treatment",
+    ylab = "Estimated effect on log revenue"
+  )
+}
+
+set.seed(2023)
+
+fig4 <- fit_pm("t1")
+plot_effect(fig4, "Figure 4")
+summary(fig4)
+tail(fig4[[1]], 1) 
+```
+the difference in revenue changes between data-intensive firms and matched control firms
+
+
+## Figure A2-A5
+
+```{r A2-A5}
+figA2 <- fit_pm("p1")
+figA4 <- fit_pm("t1p")
+
+
+figA3 <- list(
+  "Up to 20 matches"  = fit_pm("t1", max_matches = 20L),
+  "Above-median A1"   = fit_pm("t2"),
+  "NAICS keyword A2"  = fit_pm("t5"),
+  "PS matching"      = fit_pm("t1", method = "ps.match"),
+  "CBPS matching"    = fit_pm("t1", method = "CBPS.match"),
+  "PS weighting"     = fit_pm("t1", method = "ps.weight")
+)
+
+plot_effect(figA2, "Figure A2")
+
+
+for (label in names(figA3)) {
+  plot_effect(figA3[[label]], paste("Figure A3", label, sep = " - "))
+}
+
+
+plot_effect(figA4, "Figure A4")
+
+pool <- unique(panel$gvkey[!a1_industry])
+n_placebo <- length(unique(panel$gvkey[a1_industry]))  
+
+invisible(sample(pool, n_placebo))
+
+placebo_est <- matrix(NA_real_, nrow = 30L, ncol = 11L)
+
+for (i in seq_len(nrow(placebo_est))) {
+  fake_ids <- sample(pool, n_placebo)
+  panel$placebo2 <- as.integer(panel$gvkey %in% fake_ids & post)
+
+  figA5 <- fit_pm("placebo2")
+  placebo_est[i, ] <- figA5[[1]]
+}
+
+figA5[[1]] <- colMeans(placebo_est)
+figA5[[2]] <- vapply(
+  seq_len(ncol(placebo_est)),
+  function(j) {
+    boot::boot(placebo_est[, j], function(x, i) mean(x[i]), R = 500)$t[, 1L]
+  },
+  numeric(500)
+)
+
+plot_effect(figA5, "Figure A5")
+```
+
+
+## Table A3,A4,A5,A7,A8
+
+
+```{r }
+read_firms <- function(file, market) {
+  cols <- c(
+    "datadate", "curcdq", "revtq", "atq", "ltq",
+    "cheq", "cstkq", "seqq", "lseq", "naics", "gvkey", "loc"
+  )
+  x <- as.data.frame(fread(file.path(data_dir, file), select = cols))
+  x$date <- as.character(as.Date(as.character(x$datadate), "%Y%m%d"))
+  x <- merge(x, rates, by = "date")
+
+  rate <- switch(
+    market,
+    Shanghai = x$CNY,
+    NorthAmerica = x$CAD,
+    HongKong = ifelse(x$curcdq == "CNY", x$CNY,
+                      ifelse(x$curcdq == "HKD", x$HKD, x$SGD))
+  )
+  rate <- ifelse(x$curcdq == "USD", 1, rate)
+
+  data.frame(
+    date = as.Date(x$date),
+    rev = x$revtq / rate,
+    at = x$atq / rate,
+    che = x$cheq / rate,
+    cstk = x$cstkq / rate,
+    lse = x$lseq / rate,
+    lt = x$ltq / rate,
+    seq = x$seqq / rate,
+    naics = x$naics,
+    gvkey = x$gvkey,
+    loc = x$loc
+  )
+}
+
+firms <- rbind(
+  read_firms("ss.csv", "Shanghai"),
+  read_firms("hk8719.csv", "HongKong"),
+  read_firms("na.csv", "NorthAmerica")
+)
+
+panel <- firms  
+```
+
+unified currency for the data
+
+
+```{r ddd, results='asis'}
+library(fixest)
+
+dnew <- subset(
+  firms,
+  loc %in% c("CHN", "USA") &
+    date > as.Date("2010-12-31") &
+    !is.na(naics)
+)
+dnew <- dnew[!duplicated(dnew[c("date", "gvkey")]), ]
+
+dnew$treat  <- as.integer(dnew$naics %in% a1_all)
+dnew$treat2 <- as.integer(dnew$naics %in% a1_high)
+dnew$treat1 <- as.integer(dnew$naics %in% a2)
+dnew$china  <- as.integer(dnew$loc == "CHN")
+dnew$censor <- as.integer(dnew$date > as.Date("2014-05-31"))
+
+financial <- c("rev", "at", "che", "cstk", "lse", "lt", "seq")
+for (v in financial) {
+  x <- dnew[[v]]
+  x[which(x < 0)] <- NA_real_
+  dnew[[v]] <- x
+  dnew[[paste0("log", v)]] <- log(x + 0.01)
+}
+
+dnew$year <- factor(format(dnew$date, "%Y"))
+dnew$naics <- factor(dnew$naics)
+
+cn2013 <- subset(
+  dnew,
+  china == 1 & year == "2013" &
+    format(date, "%m-%d") %in% quarter_ends
+)
+cn_treated <- subset(cn2013, treat == 1)
+cn_control <- subset(cn2013, treat == 0)
+
+summary_type <- if (knitr::is_latex_output()) "latex" else "html"
+
+stargazer::stargazer(
+  cn_treated, type = summary_type,
+  title = "Table A3. Data-intensive Chinese firms in 2013"
+)
+stargazer::stargazer(
+  cn_control, type = summary_type,
+  title = "Table A4. Other Chinese firms in 2013"
+)
+
+a5_vars <- c("logrev", "logat", "logche", "logcstk", "loglt", "logseq")
+table_a5 <- do.call(rbind, lapply(a5_vars, function(v) {
+  test <- t.test(cn_treated[[v]], cn_control[[v]])
+  means <- unname(test$estimate)
+  data.frame(
+    variable = v,
+    mean_treated = means[1],
+    mean_control = means[2],
+    difference = means[1] - means[2],
+    p_value = test$p.value
+  )
+}))
+knitr::kable(
+  table_a5,
+  format = summary_type,
+  digits = 6,
+  caption = "Table A5. Differences in group means"
+)
+
+
+a7_all     <- feglm(logrev ~ treat  * china * censor | year, data = dnew)
+a7_high    <- feglm(logrev ~ treat2 * china * censor | year, data = dnew)
+a7_keyword <- feglm(logrev ~ treat1 * china * censor | year, data = dnew)
+
+show_ddd <- function(m1, m2, m3, caption) {
+  tab <- etable(
+    m1, m2, m3,
+    vcov = ~ naics,
+    dict = c(
+      treat = "Data", treat2 = "Data", treat1 = "Data",
+      china = "China", censor = "Shock",
+      logrev = "Log revenue", logat = "Log assets",
+      loglt = "Log liabilities", year = "Year"
+    ),
+    se.row = FALSE,
+    style.df = fixest::style.df(
+      fixef.line = " ", stats.title = "Fit statistics", stats.line = " "
+    ),
+    extralines = list("SE clustering" = rep("NAICS", 3))
+  )
+  names(tab)[2:4] <- c("A1 full", "A1 above median", "A2 keyword")
+
+  knitr::kable(tab, format = summary_type, caption = caption, label = NA)
+}
+
+show_ddd(a7_all, a7_high, a7_keyword,
+         "Table A7. Baseline triple-difference estimates")
+
+
+a8_all <- feglm(
+  logrev ~ treat * china * censor + logat + loglt | year, data = dnew
+)
+a8_high <- feglm(
+  logrev ~ treat2 * china * censor + logat + loglt | year, data = dnew
+)
+a8_keyword <- feglm(
+  logrev ~ treat1 * china * censor + logat + loglt | year, data = dnew
+)
+show_ddd(a8_all, a8_high, a8_keyword,
+         "Table A8. Triple-difference estimates with financial controls")
+```
+
+A5 is the differences in mean characteristics between data intensive and non data intensive firms in china
+A7 and A8 are the Triple-Difference Estimator for Chinese and US Firms
+
+
+## Figure A1
+
+```{r Figure A1}
+library(data.table)
+library(fixest)
+
+rpp_files <- list.files(
+  file.path(data_dir, "RPP2010"),
+  pattern = "[.]xls$", full.names = TRUE
+)
+
+rpp_raw <- rbindlist(lapply(rpp_files, function(file) {
+  x <- readxl::read_excel(file)
+  x[c("Research Areas", "Cited Reference Count", "Number of Pages")]
+}))
+
+rpp <- rpp_raw[, .(
+  refs = sum(`Cited Reference Count`),
+  pages = sum(`Number of Pages`)
+), by = `Research Areas`]
+
+rpp[, rp := log(refs / pages)]
+setorder(rpp, `Research Areas`)
+
+old_par <- par(mar = c(8.5, 4, 2, 1))
+barplot(
+  rpp$rp,
+  names.arg = abbreviate(rpp[["Research Areas"]], minlength = 13),
+  las = 2, cex.names = 0.62,
+  ylab = "Logged references per page",
+  main = "Figure A1"
+)
+par(old_par)
+
+```
+```{r table A6 and Figure A6}
+read_citation_folder <- function(folder, pattern) {
+  files <- list.files(
+    file.path(data_dir, folder),
+    pattern = pattern, full.names = TRUE
+  )
+
+  rbindlist(lapply(files, function(file) {
+    x <- fread(file, select = c("PY", "TC", "AU", "SO"))
+    x[, `Research Areas` := tools::file_path_sans_ext(basename(file))]
+    x
+  }))
+}
+
+cncite <- rbindlist(list(
+  read_citation_folder("CN0020", "[.]txt$"),
+  read_citation_folder("CN1120new", "[.]csv$")
+))
+
+cncite[, PY := suppressWarnings(as.numeric(PY))]
+cncite <- cncite[PY %in% 2011:2020]
+
+cncite <- merge(
+  as.data.frame(cncite),
+  as.data.frame(rpp[, .(`Research Areas`, rp)]),
+  by = "Research Areas", all.x = TRUE
+)
+
+cncite$age <- 2023 - cncite$PY
+cncite$t2 <- as.integer(cncite$PY >= 2015)
+cncite$auno <- stringr::str_count(cncite$AU, ";") + 1L
+cncite$fieldyear <- paste(cncite[["Research Areas"]], cncite$PY)
+
+cncite$rpdum1 <- as.integer(cncite$rp >= median(cncite$rp, na.rm = TRUE))
+
+center <- mean(cncite$rp, na.rm = TRUE)
+spread <- sd(cncite$rp, na.rm = TRUE)
+cncite$rpdum2 <- ifelse(
+  cncite$rp < center - spread, 0L,
+  ifelse(cncite$rp > center + spread, 1L, NA_integer_)
+)
+
+
+citeall <- as.data.table(cncite[!is.na(cncite$TC), ])
+cite50 <- citeall[, .SD[TC > median(TC)], by = fieldyear]
+
+table_a6 <- citeall[, .(
+  N = .N,
+  Min = min(TC),
+  Median = median(TC),
+  Mean = mean(TC),
+  Max = max(TC),
+  `Mean age` = mean(age),
+  `Mean author count` = mean(auno)
+), by = `Research Areas`]
+
+setorder(table_a6, `Research Areas`)
+knitr::kable(table_a6, digits = 2, caption = "Table A6. Chinese research articles by discipline")
+
+trend <- citeall[!is.na(rpdum1),
+  .(log_total = log(sum(TC))),
+  by = .(PY, rpdum1)
+]
+setorder(trend, PY)
+
+plot(
+  trend[rpdum1 == 0L, PY], trend[rpdum1 == 0L, log_total],
+  type = "l", col = "blue", lwd = 2, ylim = c(12, 14),
+  xlab = "Publication year", ylab = "Logged total citations",
+  main = "Figure A6"
+)
+lines(trend[rpdum1 == 1L, PY], trend[rpdum1 == 1L, log_total],
+      col = "red", lwd = 2)
+abline(v = 2014.5, lty = 2, lwd = 2)
+text(2015.2, 12.6, "2014 shock")
+legend(
+  "bottomleft", c("Knowledge-intensive", "Non-knowledge-intensive"),
+  col = c("red", "blue"), lwd = 2, bty = "n"
+)
+```
+Prove the variation range of the total citation counts for high and low knowledge-intensive disciplines is similar.
+
+
+## Table 1, A9, A10
+```{r Table 1, A9, A10}
+nb1 <- fenegbin(TC ~ t2 * rp + age + auno | SO, data = citeall)
+nb2 <- fenegbin(TC ~ t2 * rp + age + auno | SO, data = cite50)
+nb3 <- fenegbin(TC ~ t2 * rpdum1 + age + auno | SO, data = citeall)
+nb4 <- fenegbin(TC ~ t2 * rpdum2 + age + auno | SO, data = citeall)
+
+count_table <- function(m1, m2, m3, m4, title) {
+  models <- list(m1, m2, m3, m4)
+  irr <- vapply(models, function(model) {
+    b <- coef(model)
+    exp(b[grepl("^t2:", names(b))])
+  }, numeric(1))
+
+tab <- etable(
+  m1, m2, m3, m4,
+  vcov = ~ `Research Areas`,
+  dict = c(
+    t2 = "Shock",
+    rp = "Knowledge",
+    rpdum1 = "Knowledge",
+    rpdum2 = "Knowledge"
+  ),
+  se.row = FALSE,
+  style.df = fixest::style.df(
+    fixef.line = " ", stats.title = "Fit statistics", stats.line = " "
+  ),
+  extralines = list(
+    "IRR for Knowledge x Shock" = round(irr, 4),
+    "SE clustering" = rep("Discipline", 4)
+  )
+)
+  knitr::kable(tab, caption = title)
+}
+
+count_table(nb1, nb2, nb3, nb4, "Table 1. Negative binomial estimates")
+
+a9 <- feols(
+  log(TC + 0.1) ~ as.numeric(PY) * rpdum1 + age + auno | SO,
+  data = citeall[PY <= 2014]
+)
+
+knitr::kable(
+  etable(a9, vcov = ~ `Research Areas`),
+  caption = "Table A9. Pre-treatment trend test"
+)
+
+po1 <- fepois(TC ~ t2 * rp + age + auno | SO, data = citeall)
+po2 <- fepois(TC ~ t2 * rp + age + auno | SO, data = cite50)
+po3 <- fepois(TC ~ t2 * rpdum1 + age + auno | SO, data = citeall)
+po4 <- fepois(TC ~ t2 * rpdum2 + age + auno | SO, data = citeall)
+
+count_table(po1, po2, po3, po4, "Table A10. Poisson estimates")
+```
+
+table 1 examines whether, after the strengthening of network control in 2014, the higher the knowledge intensity of Chinese disciplines, the citation performance of their papers would relatively deteriorate.
+The interaction coefficients for all four columns are negative, indicating that disciplines with a higher degree of knowledge intensity showed a weaker relative citation performance after the policy.
+
+Table A10 proves that using other model keep the same results.
+
+##Table 2
+
+```{r table 2}
+
+usall <- read_citation_folder("US1120", "[.]txt$")
+usall[, PY := suppressWarnings(as.numeric(PY))]
+usall <- usall[PY %in% 2011:2020 & !is.na(TC)]
+
+usall[, `:=`(
+  age = 2023 - PY,
+  t2 = as.integer(PY >= 2015),
+  auno = stringr::str_count(AU, ";") + 1L
+)]
+
+did_vars <- c("TC", "t2", "age", "auno", "SO", "Research Areas")
+
+uscn <- rbindlist(list(
+  usall[, ..did_vars][, china := 0L],
+  citeall[, ..did_vars][, china := 1L]
+), use.names = TRUE)
+
+did_formula <- TC ~ t2 * china + age + auno | `Research Areas` + SO
+
+did_nb <- fenegbin(did_formula, data = uscn)
+did_poisson <- fepois(did_formula, data = uscn)
+
+table2 <- etable(
+  did_nb, did_poisson,
+  vcov = ~ `Research Areas`,
+  dict = c(
+    TC = "Forward citations", t2 = "Shock", china = "China",
+    age = "Age", auno = "Author count", SO = "Journal"
+  ),
+  signif.code = c("***" = 0.01, "**" = 0.05, "*" = 0.10)
+)
+print(table2)
+
+terms <- c("t2:china", "china", "t2", "age", "auno")
+
+table2_irr <- exp(cbind(
+  "Negative binomial" = coef(did_nb)[terms],
+  "Poisson" = coef(did_poisson)[terms]
+))
+rownames(table2_irr) <- c("China × Shock", "China", "Shock", "Age", "Author count")
+print(round(table2_irr, 4))
+```
+
+suggest that internet control has reduced the quality of research by Chinese researchers more than compared to the US research.
